@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 
+import { requireUser } from "@/server/auth";
 import { prisma } from "@/server/db";
 import { getExerciseProgression } from "@/server/queries/exercises";
 
@@ -25,17 +26,22 @@ export async function createWorkout(input: {
   focus: string;
   notes?: string | null;
 }): Promise<ActionResult<{ workoutId: string }>> {
+  const user = await requireUser();
   const parsed = workoutSchema.safeParse(input);
   if (!parsed.success) return fail(firstIssue(parsed.error));
 
-  const duplicate = await prisma.workout.findUnique({
-    where: { name: parsed.data.name },
+  const duplicate = await prisma.workout.findFirst({
+    where: { userId: user.id, name: parsed.data.name },
   });
   if (duplicate) return fail("Já existe um treino com esse nome");
 
-  const last = await prisma.workout.findFirst({ orderBy: { order: "desc" } });
+  const last = await prisma.workout.findFirst({
+    where: { userId: user.id },
+    orderBy: { order: "desc" },
+  });
   const workout = await prisma.workout.create({
     data: {
+      userId: user.id,
       name: parsed.data.name,
       focus: parsed.data.focus,
       notes: parsed.data.notes ?? null,
@@ -53,13 +59,20 @@ export async function updateWorkout(input: {
   focus: string;
   notes?: string | null;
 }): Promise<ActionResult> {
+  const user = await requireUser();
   const id = idSchema.safeParse(input.workoutId);
   if (!id.success) return fail(firstIssue(id.error));
   const parsed = workoutSchema.safeParse(input);
   if (!parsed.success) return fail(firstIssue(parsed.error));
 
+  const owned = await prisma.workout.findFirst({
+    where: { id: id.data, userId: user.id },
+    select: { id: true },
+  });
+  if (!owned) return fail("Treino não encontrado");
+
   const duplicate = await prisma.workout.findFirst({
-    where: { name: parsed.data.name, id: { not: id.data } },
+    where: { userId: user.id, name: parsed.data.name, id: { not: id.data } },
   });
   if (duplicate) return fail("Já existe um treino com esse nome");
 
@@ -79,10 +92,15 @@ export async function updateWorkout(input: {
 export async function deleteWorkout(
   workoutIdInput: string,
 ): Promise<ActionResult> {
+  const user = await requireUser();
   const parsed = idSchema.safeParse(workoutIdInput);
   if (!parsed.success) return fail(firstIssue(parsed.error));
 
-  await prisma.workout.delete({ where: { id: parsed.data } });
+  const removed = await prisma.workout.deleteMany({
+    where: { id: parsed.data, userId: user.id },
+  });
+  if (removed.count === 0) return fail("Treino não encontrado");
+
   revalidateAll();
   return { ok: true, data: undefined };
 }
@@ -95,22 +113,39 @@ export async function addExerciseToWorkout(input: {
   muscleGroup?: string;
   loadType?: "TOTAL_KG" | "PER_SIDE_KG" | "DUMBBELL_KG" | "PLATES";
 }): Promise<ActionResult<{ workoutExerciseId: string }>> {
+  const user = await requireUser();
   const parsed = newExerciseSchema.safeParse(input);
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const { workoutId, exerciseId, name, muscleGroup, loadType } = parsed.data;
 
-  let resolvedExerciseId = exerciseId ?? null;
+  const workout = await prisma.workout.findFirst({
+    where: { id: workoutId, userId: user.id },
+    select: { id: true },
+  });
+  if (!workout) return fail("Treino não encontrado");
 
-  if (!resolvedExerciseId) {
+  let resolvedExerciseId: string | null = null;
+
+  if (exerciseId) {
+    const owned = await prisma.exercise.findFirst({
+      where: { id: exerciseId, userId: user.id },
+      select: { id: true },
+    });
+    if (!owned) return fail("Exercício não encontrado no seu catálogo");
+    resolvedExerciseId = owned.id;
+  } else {
     if (!name || !muscleGroup) {
       return fail("Escolha um exercício ou informe nome e grupo muscular");
     }
-    const existing = await prisma.exercise.findUnique({ where: { name } });
+    const existing = await prisma.exercise.findUnique({
+      where: { userId_name: { userId: user.id, name } },
+    });
     resolvedExerciseId = existing
       ? existing.id
       : (
           await prisma.exercise.create({
             data: {
+              userId: user.id,
               name,
               muscleGroup,
               loadType: loadType ?? "TOTAL_KG",
@@ -159,11 +194,12 @@ export async function addExerciseToWorkout(input: {
 export async function removeWorkoutExercise(
   workoutExerciseIdInput: string,
 ): Promise<ActionResult> {
+  const user = await requireUser();
   const parsed = idSchema.safeParse(workoutExerciseIdInput);
   if (!parsed.success) return fail(firstIssue(parsed.error));
 
-  const record = await prisma.workoutExercise.findUnique({
-    where: { id: parsed.data },
+  const record = await prisma.workoutExercise.findFirst({
+    where: { id: parsed.data, workout: { userId: user.id } },
     include: { sessions: { select: { id: true } } },
   });
   if (!record) return fail("Exercício não encontrado");
@@ -192,11 +228,12 @@ export async function moveWorkoutExercise(
   workoutExerciseIdInput: string,
   direction: "up" | "down",
 ): Promise<ActionResult> {
+  const user = await requireUser();
   const parsed = idSchema.safeParse(workoutExerciseIdInput);
   if (!parsed.success) return fail(firstIssue(parsed.error));
 
-  const current = await prisma.workoutExercise.findUnique({
-    where: { id: parsed.data },
+  const current = await prisma.workoutExercise.findFirst({
+    where: { id: parsed.data, workout: { userId: user.id } },
   });
   if (!current) return fail("Exercício não encontrado");
 
@@ -235,8 +272,9 @@ export async function updateExerciseConfig(
     return fail("O topo da faixa precisa ser maior ou igual ao mínimo");
   }
 
-  const workoutExercise = await prisma.workoutExercise.findUnique({
-    where: { id: data.workoutExerciseId },
+  const user = await requireUser();
+  const workoutExercise = await prisma.workoutExercise.findFirst({
+    where: { id: data.workoutExerciseId, workout: { userId: user.id } },
     include: { config: true },
   });
   if (!workoutExercise) return fail("Exercício não encontrado");

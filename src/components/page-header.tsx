@@ -2,8 +2,9 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { ThemeToggle } from "@/components/theme-toggle";
+import { getCurrentUser } from "@/server/auth";
 
-export function PageHeader({
+export async function PageHeader({
   eyebrow,
   title,
   subtitle,
@@ -40,7 +41,26 @@ export function PageHeader({
       <div className="flex shrink-0 items-center gap-2">
         {action}
         <ThemeToggle />
+        <AccountButton />
       </div>
     </header>
+  );
+}
+
+/** Atalho para a conta: a inicial do nome, discreta no canto. */
+async function AccountButton() {
+  const user = await getCurrentUser();
+  if (!user) return null;
+
+  const initial = (user.name ?? user.email).trim().charAt(0).toUpperCase();
+
+  return (
+    <Link
+      href="/conta"
+      aria-label="Sua conta"
+      className="flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-surface text-sm font-semibold"
+    >
+      {initial}
+    </Link>
   );
 }

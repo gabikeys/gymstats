@@ -54,6 +54,41 @@ export const exerciseConfigSchema = z.object({
   progressionRuleId: idSchema.nullable().optional(),
 });
 
+export const emailSchema = z
+  .string()
+  .trim()
+  .min(1, "Informe seu e-mail")
+  .max(160)
+  .toLowerCase()
+  .pipe(z.email("E-mail inválido"));
+
+export const passwordSchema = z
+  .string()
+  .min(8, "A senha precisa ter pelo menos 8 caracteres")
+  .max(200, "Senha longa demais");
+
+export const signUpSchema = z.object({
+  invite: z.string().trim().min(1, "Convite ausente"),
+  name: z.string().trim().min(1, "Informe seu nome").max(80),
+  email: emailSchema,
+  password: passwordSchema,
+});
+
+export const signInSchema = z.object({
+  email: emailSchema,
+  password: z.string().min(1, "Informe sua senha").max(200),
+});
+
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, "Informe sua senha atual"),
+  newPassword: passwordSchema,
+});
+
+export const inviteSchema = z.object({
+  label: z.string().trim().max(80).optional(),
+  expiresInDays: z.number().int().min(1).max(365).optional(),
+});
+
 export const workoutSchema = z.object({
   name: z.string().min(1, "Dê um nome ao treino").max(60),
   focus: z.string().min(1, "Descreva o foco do treino").max(80),

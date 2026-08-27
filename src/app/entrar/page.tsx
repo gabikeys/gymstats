@@ -1,22 +1,16 @@
 import { redirect } from "next/navigation";
 
+import { SignInForm } from "@/components/auth-forms";
 import { Card } from "@/components/ui/card";
-import { configuredPin } from "@/lib/auth";
-
-import { PinForm } from "./pin-form";
+import { safeDestination } from "@/lib/auth";
+import { getCurrentUser } from "@/server/auth";
 
 export const dynamic = "force-dynamic";
-
-/** Aceita apenas caminhos internos — nunca redireciona para fora do app. */
-function safeDestination(value: string | undefined): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//")) return "/";
-  return value;
-}
 
 export default async function SignInPage({
   searchParams,
 }: PageProps<"/entrar">) {
-  if (!configuredPin()) redirect("/");
+  if (await getCurrentUser()) redirect("/");
 
   const { destino } = await searchParams;
   const destination = safeDestination(
@@ -30,16 +24,20 @@ export default async function SignInPage({
           Gymstats
         </p>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-          Acesso restrito
+          Entrar na sua conta
         </h1>
         <p className="mt-1 text-sm text-muted">
-          Digite seu código para abrir os treinos.
+          Seus treinos, suas cargas, sua progressão.
         </p>
       </div>
 
       <Card>
-        <PinForm destination={destination} />
+        <SignInForm destination={destination} />
       </Card>
+
+      <p className="mt-4 px-2 text-center text-xs text-muted">
+        O cadastro é só por convite. Peça um link a quem administra o app.
+      </p>
     </main>
   );
 }

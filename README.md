@@ -17,6 +17,7 @@ E depois do treino: **subo a carga ou mantenho?**
 - [Como rodar](#como-rodar)
 - [Variáveis de ambiente](#variáveis-de-ambiente)
 - [Comandos](#comandos)
+- [Contas e convites](#contas-e-convites)
 - [Como a progressão funciona](#como-a-progressão-funciona)
 - [Estrutura de pastas](#estrutura-de-pastas)
 - [Modelo de dados](#modelo-de-dados)
@@ -36,6 +37,7 @@ E depois do treino: **subo a carga ou mantenho?**
 | Banco | PostgreSQL |
 | ORM | Prisma 7 (driver adapter `@prisma/adapter-pg`) |
 | Validação | Zod |
+| Autenticação | própria: scrypt + sessão em cookie httpOnly |
 | Testes | Vitest |
 
 Sem biblioteca de gráficos: as curvas de evolução são SVG inline, responsivas e
@@ -86,12 +88,15 @@ cp .env.example .env
 
 Ajuste a `DATABASE_URL` conforme a opção escolhida (veja abaixo).
 
-### 4. Criar as tabelas e popular os dados
+### 4. Criar as tabelas e a conta dona
 
 ```bash
 npm run db:migrate   # cria as tabelas
-npm run db:seed      # popula os Treinos A–F com seus exercícios e histórico
+npm run db:seed      # cria a conta dona e os Treinos A–F
 ```
+
+O seed lê `SEED_OWNER_EMAIL` e `SEED_OWNER_PASSWORD` do `.env` para criar o
+primeiro usuário — é ele quem convida os demais.
 
 ### 5. Rodar
 
@@ -109,8 +114,11 @@ Abra <http://localhost:3000>. Para usar no celular na mesma rede Wi-Fi:
 | Variável | Obrigatória | Descrição |
 |---|---|---|
 | `DATABASE_URL` | sim | String de conexão do PostgreSQL |
+| `SHADOW_DATABASE_URL` | em dev | Banco descartável usado pelas migrations |
 | `DIRECT_URL` | não | Conexão direta (sem pool) usada pelas migrations em produção |
-| `GYMSTATS_PIN` | em produção | Código de acesso. Sem ela o app fica aberto a qualquer visitante |
+| `SEED_OWNER_EMAIL` | no seed | E-mail da conta dona |
+| `SEED_OWNER_PASSWORD` | no seed | Senha inicial da conta dona |
+| `SEED_OWNER_NAME` | não | Nome da conta dona |
 
 Exemplos:
 
@@ -128,19 +136,10 @@ DATABASE_URL="postgresql://user:senha@host/banco?sslmode=require"
 A URL é lida em `prisma7.config.ts` (CLI/migrations) e em `src/server/db.ts`
 (runtime da aplicação).
 
-### Acesso por PIN
+### Acesso
 
-O app é single-user e não tem contas. Defina `GYMSTATS_PIN` e todas as páginas
-passam a exigir o código:
-
-```bash
-GYMSTATS_PIN="246810"
-```
-
-Sem a variável o app fica aberto — prático na sua máquina, **inaceitável na
-internet**. O middleware guarda um hash do PIN num cookie `httpOnly` válido por
-um ano, para você não digitar código no meio da série. O PIN vive só na
-variável de ambiente: nunca é commitado.
+O app exige login. Não há variável de PIN: quem entra tem conta própria, com
+os próprios treinos. Veja [Contas e convites](#contas-e-convites).
 
 ---
 
@@ -161,6 +160,49 @@ variável de ambiente: nunca é commitado.
 | `npm run db:seed` | Popula treinos, exercícios e histórico inicial |
 | `npm run db:reset` | Zera o banco e reaplica as migrations |
 | `npm run db:studio` | Prisma Studio para inspecionar os dados |
+
+---
+
+## Contas e convites
+
+Cada pessoa tem a própria conta, os próprios treinos e o próprio histórico.
+Ninguém vê os dados de ninguém — o filtro por usuário vive dentro das funções
+de consulta em `src/server/queries`, não nas páginas, então não há tela que
+possa esquecer de aplicá-lo.
+
+### Cadastro é só por convite
+
+Não existe cadastro aberto. O fluxo é:
+
+1. O dono entra em **Conta → Convidar alguém** e gera um link.
+2. O link (`/cadastrar?convite=TOKEN`) vale **uma vez só** e pode ser cancelado
+   enquanto não for usado.
+3. Quem se cadastra recebe os treinos A–F já montados, **sem cargas** — a
+   estrutura vem pronta, os pesos são de cada um.
+
+O dono é o usuário criado pelo seed (`isOwner`). Só ele vê a tela de convites.
+
+### Senhas
+
+- Hash com **scrypt** da biblioteca padrão do Node (`src/server/password.ts`),
+  sem dependência externa. O formato guarda os parâmetros de custo, então dá
+  para endurecê-los depois sem invalidar as senhas existentes.
+- A sessão é um token aleatório no cookie `httpOnly`; o banco guarda apenas o
+  **hash** do token. Um vazamento do banco não vira acesso.
+- Trocar a senha encerra as sessões dos outros dispositivos.
+- O login gasta o mesmo tempo com e-mail inexistente ou senha errada, e devolve
+  a mesma mensagem — não entregamos quem tem conta.
+
+**Ainda não há recuperação de senha por e-mail**: exigiria um serviço de envio
+(Resend, SendGrid). Quem esquecer a senha precisa que o dono recrie a conta.
+
+### Onde a proteção acontece
+
+| Camada | Papel |
+|---|---|
+| `src/middleware.ts` | roda no Edge, só confere se existe cookie — barra o tráfego cedo |
+| `requireUser()` | valida o token no banco a cada consulta — é a proteção de verdade |
+| Queries e actions | filtram por `userId` e conferem posse antes de gravar |
 
 ---
 
@@ -365,7 +407,9 @@ A Vercel cria o banco e injeta sozinha as variáveis de conexão
 
 | Name | Value | Environments |
 |---|---|---|
-| `GYMSTATS_PIN` | o código que você quiser | Production, Preview |
+| (nenhuma além do banco) | — | — |
+
+O acesso é por conta, não por variável de ambiente.
 
 Depois **Deployments → ⋯ → Redeploy**. Este build passa: o script
 `vercel-build` roda `prisma migrate deploy` e cria as tabelas antes de compilar.
@@ -386,9 +430,9 @@ npx dotenv -e .env.local -- npx prisma db seed
 Ou, mais direto, cole a `DATABASE_URL` de produção num terminal e rode
 `npm run db:seed`.
 
-Feito isso, abra a URL da Vercel no celular, digite o PIN e adicione à tela de
-início (Compartilhar → Adicionar à Tela de Início) — ele abre em tela cheia,
-como um app.
+Feito isso, abra a URL da Vercel no celular, entre com a conta dona e adicione
+à tela de início (Compartilhar → Adicionar à Tela de Início) — ele abre em tela
+cheia, como um app. Troque a senha inicial em **Conta → Senha**.
 
 ### Depois do primeiro deploy
 

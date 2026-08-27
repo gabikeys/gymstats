@@ -24,5 +24,11 @@ export default defineConfig({
   },
   datasource: {
     url: migrationUrl,
+    /*
+     * Banco descartável que o Prisma usa para conferir as migrations.
+     * Sem ele, o Postgres local do `prisma dev` não consegue criar um
+     * temporário e o Prisma acaba replicando as migrations no banco real.
+     */
+    shadowDatabaseUrl: process.env["SHADOW_DATABASE_URL"] || undefined,
   },
 });

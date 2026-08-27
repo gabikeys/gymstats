@@ -39,10 +39,65 @@ enum ProgressionStatus {
   REVIEW
 }
 
+/// Uma pessoa com conta no app. Cada uma enxerga apenas os próprios dados.
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String?
+  /// Hash scrypt da senha. A senha em si nunca é armazenada.
+  passwordHash String
+  /// Dono do app: só ele cria convites.
+  isOwner      Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  sessions        Session[]
+  workouts        Workout[]
+  exercises       Exercise[]
+  workoutSessions WorkoutSession[]
+  invitesCreated  Invite[]         @relation("InviteCreator")
+  invitedBy       Invite?          @relation("InviteUsed")
+}
+
+/// Sessão de login. O cookie carrega o token; aqui fica só o hash dele.
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+/// Convite de cadastro. Sem um convite válido ninguém cria conta.
+model Invite {
+  id          String    @id @default(cuid())
+  /// Token do link. Fica em texto para o dono poder copiar o convite de novo.
+  token       String    @unique
+  /// Para quem é o convite, só para o dono se lembrar.
+  label       String?
+  createdById String
+  usedById    String?   @unique
+  usedAt      DateTime?
+  revokedAt   DateTime?
+  expiresAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  createdBy User  @relation("InviteCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  usedBy    User? @relation("InviteUsed", fields: [usedById], references: [id], onDelete: SetNull)
+
+  @@index([createdById])
+}
+
 model Workout {
   id        String   @id @default(cuid())
+  userId    String
   /// Ex.: "Treino D"
-  name      String   @unique
+  name      String
   /// Ex.: "Ombros / Trapézio"
   focus     String
   order     Int
@@ -51,22 +106,29 @@ model Workout {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   exercises WorkoutExercise[]
   sessions  WorkoutSession[]
 
-  @@index([order])
+  @@unique([userId, name])
+  @@index([userId, order])
 }
 
 model Exercise {
   id          String   @id @default(cuid())
-  name        String   @unique
+  userId      String
+  name        String
   muscleGroup String
   loadType    LoadType @default(TOTAL_KG)
   notes       String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   workoutExercises WorkoutExercise[]
+
+  @@unique([userId, name])
+  @@index([userId])
 }
 
 /// Um exercício dentro de um treino, com sua própria configuração.
@@ -120,13 +182,13 @@ model ProgressionRule {
   isDefault   Boolean @default(false)
 
   /// Séries que precisam atingir o topo da faixa. Null = todas.
-  setsAtMaxRequired  Int?
+  setsAtMaxRequired   Int?
   /// Séries toleradas abaixo do mínimo antes de marcar REVIEW.
-  failuresAllowed    Int   @default(0)
+  failuresAllowed     Int   @default(0)
   /// Sessões REVIEW consecutivas antes de sugerir redução de carga.
-  reviewsBeforeDeload Int  @default(2)
+  reviewsBeforeDeload Int   @default(2)
   /// Redução no deload, como fração da carga (0.1 = -10%).
-  deloadPercent      Float @default(0.1)
+  deloadPercent       Float @default(0.1)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -137,6 +199,7 @@ model ProgressionRule {
 /// Um treino executado (ou em execução) numa data.
 model WorkoutSession {
   id          String        @id @default(cuid())
+  userId      String
   workoutId   String
   date        DateTime      @default(now())
   status      SessionStatus @default(IN_PROGRESS)
@@ -145,10 +208,11 @@ model WorkoutSession {
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   workout   Workout           @relation(fields: [workoutId], references: [id], onDelete: Cascade)
   exercises ExerciseSession[]
 
-  @@index([date])
+  @@index([userId, date])
   @@index([workoutId, date])
 }
 

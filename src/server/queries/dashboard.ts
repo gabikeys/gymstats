@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { LoadType, ProgressionStatus } from "@/domain/types";
+import { requireUser } from "@/server/auth";
 import { prisma } from "@/server/db";
 
 import { getAllProgressions, type ExerciseProgression } from "./exercises";
@@ -22,15 +23,16 @@ export function startOfToday(reference = new Date()): Date {
 
 /** Próximo treino da rotação: o seguinte ao último treino concluído. */
 export async function getSuggestedWorkout() {
+  const user = await requireUser();
   const workouts = await prisma.workout.findMany({
-    where: { active: true },
+    where: { userId: user.id, active: true },
     orderBy: { order: "asc" },
     select: { id: true, name: true, focus: true, order: true },
   });
   if (workouts.length === 0) return null;
 
   const lastSession = await prisma.workoutSession.findFirst({
-    where: { status: "COMPLETED" },
+    where: { userId: user.id, status: "COMPLETED" },
     orderBy: { date: "desc" },
     select: { workoutId: true },
   });
@@ -51,8 +53,9 @@ export interface WeekStats {
 }
 
 export async function getWeekStats(): Promise<WeekStats> {
+  const user = await requireUser();
   const sessions = await prisma.workoutSession.findMany({
-    where: { date: { gte: startOfWeek() } },
+    where: { userId: user.id, date: { gte: startOfWeek() } },
     include: {
       exercises: {
         include: {
@@ -208,8 +211,9 @@ export async function getDashboardData(): Promise<DashboardData> {
 
 /** Sessão concluída hoje, se existir. */
 export async function getTodaySession() {
+  const user = await requireUser();
   return prisma.workoutSession.findFirst({
-    where: { date: { gte: startOfToday() } },
+    where: { userId: user.id, date: { gte: startOfToday() } },
     orderBy: { date: "desc" },
     include: { workout: true },
   });

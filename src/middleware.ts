@@ -1,24 +1,23 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-import { AUTH_COOKIE, configuredPin, pinToken, safeEqual } from "@/lib/auth";
+import { SESSION_COOKIE, isPublicRoute } from "@/lib/auth";
 
 /**
- * Sem GYMSTATS_PIN configurado o app fica aberto — é o comportamento em
- * desenvolvimento. Em produção, defina a variável e tudo passa pela trava.
+ * O middleware roda no Edge e não fala com o banco: ele só checa se existe um
+ * cookie de sessão. A validação real (token, validade, usuário) acontece em
+ * `requireUser()`, no servidor — este aqui é só para evitar carregar a página
+ * inteira de quem nem cookie tem.
  */
-export async function middleware(request: NextRequest) {
-  const pin = configuredPin();
-  if (!pin) return NextResponse.next();
+export function middleware(request: NextRequest) {
+  const { pathname, search } = request.nextUrl;
 
-  const cookie = request.cookies.get(AUTH_COOKIE)?.value;
-  if (cookie && safeEqual(cookie, await pinToken(pin))) {
-    return NextResponse.next();
-  }
+  if (isPublicRoute(pathname)) return NextResponse.next();
+  if (request.cookies.has(SESSION_COOKIE)) return NextResponse.next();
 
   const url = request.nextUrl.clone();
   url.pathname = "/entrar";
   url.search = "";
-  const destination = request.nextUrl.pathname + request.nextUrl.search;
+  const destination = pathname + search;
   if (destination !== "/") url.searchParams.set("destino", destination);
   return NextResponse.redirect(url);
 }
@@ -26,10 +25,10 @@ export async function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     /*
-     * Tudo, menos:
-     * - /entrar (a própria tela de destravar)
-     * - assets do Next e arquivos estáticos
+     * Tudo, menos assets do Next e arquivos estáticos.
+     * As rotas públicas são filtradas por `isPublicRoute`, para manter a
+     * lista num lugar só.
      */
-    "/((?!entrar|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
   ],
 };

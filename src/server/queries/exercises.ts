@@ -9,6 +9,7 @@ import {
   type ProgressionRuleConfig,
 } from "@/domain/progression";
 import type { LoadType, ProgressionStatus } from "@/domain/types";
+import { requireUser } from "@/server/auth";
 import { prisma } from "@/server/db";
 
 export interface HistoryEntry {
@@ -306,8 +307,9 @@ export async function getWorkoutProgression(
   workoutId: string,
   options: { excludeWorkoutSessionId?: string } = {},
 ): Promise<ExerciseProgression[]> {
+  const user = await requireUser();
   const records = await prisma.workoutExercise.findMany({
-    where: { workoutId },
+    where: { workoutId, workout: { userId: user.id } },
     include: workoutExerciseInclude,
     orderBy: { order: "asc" },
   });
@@ -327,8 +329,9 @@ export async function getExerciseProgression(
   workoutExerciseId: string,
   options: { excludeWorkoutSessionId?: string } = {},
 ): Promise<ExerciseProgression | null> {
-  const record = await prisma.workoutExercise.findUnique({
-    where: { id: workoutExerciseId },
+  const user = await requireUser();
+  const record = await prisma.workoutExercise.findFirst({
+    where: { id: workoutExerciseId, workout: { userId: user.id } },
     include: workoutExerciseInclude,
   });
   if (!record) return null;
@@ -342,7 +345,9 @@ export async function getExerciseProgression(
 
 /** Progressão de todos os exercícios cadastrados — base do dashboard. */
 export async function getAllProgressions(): Promise<ExerciseProgression[]> {
+  const user = await requireUser();
   const records = await prisma.workoutExercise.findMany({
+    where: { workout: { userId: user.id } },
     include: workoutExerciseInclude,
     orderBy: [{ workout: { order: "asc" } }, { order: "asc" }],
   });

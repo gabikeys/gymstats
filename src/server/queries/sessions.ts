@@ -5,6 +5,7 @@ import {
   evaluateWorkoutPerformance,
 } from "@/domain/progression";
 import type { LoadType, ProgressionStatus, SessionStatus } from "@/domain/types";
+import { requireUser } from "@/server/auth";
 import { prisma } from "@/server/db";
 
 import { getWorkoutProgression, type ExerciseProgression } from "./exercises";
@@ -40,8 +41,9 @@ export interface SessionBoard {
 
 /** Sessão em andamento, se houver. Só uma por vez, por design. */
 export async function getActiveSession() {
+  const user = await requireUser();
   return prisma.workoutSession.findFirst({
-    where: { status: "IN_PROGRESS" },
+    where: { userId: user.id, status: "IN_PROGRESS" },
     orderBy: { date: "desc" },
     include: { workout: true, exercises: { select: { id: true } } },
   });
@@ -50,8 +52,9 @@ export async function getActiveSession() {
 export async function getSessionBoard(
   sessionId: string,
 ): Promise<SessionBoard | null> {
-  const session = await prisma.workoutSession.findUnique({
-    where: { id: sessionId },
+  const user = await requireUser();
+  const session = await prisma.workoutSession.findFirst({
+    where: { id: sessionId, userId: user.id },
     include: {
       workout: true,
       exercises: {
@@ -144,8 +147,9 @@ export interface SessionSummary {
 export async function getSessionSummary(
   sessionId: string,
 ): Promise<SessionSummary | null> {
-  const session = await prisma.workoutSession.findUnique({
-    where: { id: sessionId },
+  const user = await requireUser();
+  const session = await prisma.workoutSession.findFirst({
+    where: { id: sessionId, userId: user.id },
     include: {
       workout: true,
       exercises: {
@@ -211,7 +215,9 @@ export interface HistoryListItem {
 }
 
 export async function getSessionHistory(take = 40): Promise<HistoryListItem[]> {
+  const user = await requireUser();
   const sessions = await prisma.workoutSession.findMany({
+    where: { userId: user.id },
     orderBy: { date: "desc" },
     take,
     include: {

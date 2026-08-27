@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { LoadType } from "@/domain/types";
+import { requireUser } from "@/server/auth";
 import { prisma } from "@/server/db";
 
 export interface WorkoutListItem {
@@ -14,8 +15,9 @@ export interface WorkoutListItem {
 }
 
 export async function getWorkouts(): Promise<WorkoutListItem[]> {
+  const user = await requireUser();
   const workouts = await prisma.workout.findMany({
-    where: { active: true },
+    where: { userId: user.id, active: true },
     orderBy: { order: "asc" },
     include: {
       exercises: { include: { config: { select: { sets: true } } } },
@@ -75,8 +77,9 @@ export interface WorkoutEditor {
 export async function getWorkoutEditor(
   workoutId: string,
 ): Promise<WorkoutEditor | null> {
-  const workout = await prisma.workout.findUnique({
-    where: { id: workoutId },
+  const user = await requireUser();
+  const workout = await prisma.workout.findFirst({
+    where: { id: workoutId, userId: user.id },
     include: {
       exercises: {
         orderBy: { order: "asc" },
@@ -116,7 +119,9 @@ export async function getWorkoutEditor(
 }
 
 export async function getExerciseCatalog() {
+  const user = await requireUser();
   return prisma.exercise.findMany({
+    where: { userId: user.id },
     orderBy: [{ muscleGroup: "asc" }, { name: "asc" }],
     select: { id: true, name: true, muscleGroup: true, loadType: true },
   });

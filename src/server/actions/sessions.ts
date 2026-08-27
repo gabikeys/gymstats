@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 
 import { workingLoadOf, type ProgressionResult } from "@/domain/progression";
+import { requireUser } from "@/server/auth";
 import { prisma } from "@/server/db";
 import { getExerciseProgression } from "@/server/queries/exercises";
 
@@ -26,15 +27,18 @@ function revalidateAll() {
 export async function startSession(
   workoutIdInput: string,
 ): Promise<ActionResult<{ sessionId: string }>> {
+  const user = await requireUser();
   const parsed = idSchema.safeParse(workoutIdInput);
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const workoutId = parsed.data;
 
-  const workout = await prisma.workout.findUnique({ where: { id: workoutId } });
+  const workout = await prisma.workout.findFirst({
+    where: { id: workoutId, userId: user.id },
+  });
   if (!workout) return fail("Treino não encontrado");
 
   const active = await prisma.workoutSession.findFirst({
-    where: { status: "IN_PROGRESS" },
+    where: { userId: user.id, status: "IN_PROGRESS" },
     orderBy: { date: "desc" },
     include: { exercises: { select: { id: true } } },
   });
@@ -54,7 +58,7 @@ export async function startSession(
   }
 
   const session = await prisma.workoutSession.create({
-    data: { workoutId, status: "IN_PROGRESS" },
+    data: { userId: user.id, workoutId, status: "IN_PROGRESS" },
   });
 
   revalidateAll();
@@ -68,15 +72,18 @@ export async function startSession(
 export async function saveExerciseSession(
   input: SaveExerciseSessionInput,
 ): Promise<ActionResult<{ progression: ProgressionResult }>> {
+  const user = await requireUser();
   const parsed = saveExerciseSessionSchema.safeParse(input);
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const { workoutSessionId, workoutExerciseId, workingSets, warmupSets, notes } =
     parsed.data;
 
   const [session, workoutExercise] = await Promise.all([
-    prisma.workoutSession.findUnique({ where: { id: workoutSessionId } }),
-    prisma.workoutExercise.findUnique({
-      where: { id: workoutExerciseId },
+    prisma.workoutSession.findFirst({
+      where: { id: workoutSessionId, userId: user.id },
+    }),
+    prisma.workoutExercise.findFirst({
+      where: { id: workoutExerciseId, workout: { userId: user.id } },
       include: { config: true },
     }),
   ]);
@@ -193,11 +200,12 @@ export async function saveExerciseSession(
 export async function finishSession(
   sessionIdInput: string,
 ): Promise<ActionResult<{ sessionId: string }>> {
+  const user = await requireUser();
   const parsed = idSchema.safeParse(sessionIdInput);
   if (!parsed.success) return fail(firstIssue(parsed.error));
 
-  const session = await prisma.workoutSession.findUnique({
-    where: { id: parsed.data },
+  const session = await prisma.workoutSession.findFirst({
+    where: { id: parsed.data, userId: user.id },
     include: { exercises: { select: { id: true } } },
   });
   if (!session) return fail("Sessão não encontrada");
@@ -217,10 +225,15 @@ export async function finishSession(
 export async function deleteSession(
   sessionIdInput: string,
 ): Promise<ActionResult> {
+  const user = await requireUser();
   const parsed = idSchema.safeParse(sessionIdInput);
   if (!parsed.success) return fail(firstIssue(parsed.error));
 
-  await prisma.workoutSession.delete({ where: { id: parsed.data } });
+  const removed = await prisma.workoutSession.deleteMany({
+    where: { id: parsed.data, userId: user.id },
+  });
+  if (removed.count === 0) return fail("Sessão não encontrada");
+
   revalidateAll();
   return { ok: true, data: undefined };
 }
@@ -229,10 +242,15 @@ export async function deleteSession(
 export async function deleteExerciseSession(
   exerciseSessionIdInput: string,
 ): Promise<ActionResult> {
+  const user = await requireUser();
   const parsed = idSchema.safeParse(exerciseSessionIdInput);
   if (!parsed.success) return fail(firstIssue(parsed.error));
 
-  await prisma.exerciseSession.delete({ where: { id: parsed.data } });
+  const removed = await prisma.exerciseSession.deleteMany({
+    where: { id: parsed.data, workoutSession: { userId: user.id } },
+  });
+  if (removed.count === 0) return fail("Registro não encontrado");
+
   revalidateAll();
   return { ok: true, data: undefined };
 }
