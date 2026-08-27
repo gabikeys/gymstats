@@ -1,0 +1,196 @@
+// Gymstats — acompanhamento de carga com progressão dupla.
+// Ponto central do modelo: a configuração de progressão pertence à RELAÇÃO
+// treino <-> exercício (WorkoutExercise), e não ao exercício. É isso que
+// permite "Desenvolvimento com barra" ser 3x6-10 no Treino D e 2x8-10 no F.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum LoadType {
+  /// Carga total da máquina/barra. Ex.: "70 kg"
+  TOTAL_KG
+  /// Carga por lado da barra, sem contar a barra. Ex.: "25 kg/lado"
+  PER_SIDE_KG
+  /// Carga de cada halter. Ex.: "8 kg (halter)"
+  DUMBBELL_KG
+  /// Placas do stack, sem quilagem conhecida. Ex.: "6 placas"
+  PLATES
+}
+
+enum SetKind {
+  WARMUP
+  WORKING
+}
+
+enum SessionStatus {
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum ProgressionStatus {
+  INCREASE
+  MAINTAIN
+  REVIEW
+}
+
+model Workout {
+  id        String   @id @default(cuid())
+  /// Ex.: "Treino D"
+  name      String   @unique
+  /// Ex.: "Ombros / Trapézio"
+  focus     String
+  order     Int
+  active    Boolean  @default(true)
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  exercises WorkoutExercise[]
+  sessions  WorkoutSession[]
+
+  @@index([order])
+}
+
+model Exercise {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  muscleGroup String
+  loadType    LoadType @default(TOTAL_KG)
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workoutExercises WorkoutExercise[]
+}
+
+/// Um exercício dentro de um treino, com sua própria configuração.
+model WorkoutExercise {
+  id         String   @id @default(cuid())
+  workoutId  String
+  exerciseId String
+  order      Int
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  workout  Workout           @relation(fields: [workoutId], references: [id], onDelete: Cascade)
+  exercise Exercise          @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+  config   ExerciseConfig?
+  sessions ExerciseSession[]
+
+  @@unique([workoutId, exerciseId])
+  @@index([workoutId, order])
+}
+
+/// Parâmetros de progressão do exercício naquele treino.
+model ExerciseConfig {
+  id                String   @id @default(cuid())
+  workoutExerciseId String   @unique
+  /// Séries válidas previstas (aquecimento não conta).
+  sets              Int      @default(3)
+  minReps           Int      @default(6)
+  maxReps           Int      @default(10)
+  /// Carga de trabalho atual. Null = ainda não cadastrada.
+  currentLoad       Float?
+  /// Peso máximo / referência pessoal.
+  referenceLoad     Float?
+  /// Incremento disponível na academia para este exercício.
+  increment         Float    @default(5)
+  /// Descanso sugerido entre séries, em segundos.
+  restSeconds       Int      @default(90)
+  notes             String?
+  progressionRuleId String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  workoutExercise WorkoutExercise  @relation(fields: [workoutExerciseId], references: [id], onDelete: Cascade)
+  progressionRule ProgressionRule? @relation(fields: [progressionRuleId], references: [id])
+}
+
+/// Regra de progressão configurável, compartilhável entre exercícios.
+model ProgressionRule {
+  id          String  @id @default(cuid())
+  name        String  @unique
+  description String?
+  isDefault   Boolean @default(false)
+
+  /// Séries que precisam atingir o topo da faixa. Null = todas.
+  setsAtMaxRequired  Int?
+  /// Séries toleradas abaixo do mínimo antes de marcar REVIEW.
+  failuresAllowed    Int   @default(0)
+  /// Sessões REVIEW consecutivas antes de sugerir redução de carga.
+  reviewsBeforeDeload Int  @default(2)
+  /// Redução no deload, como fração da carga (0.1 = -10%).
+  deloadPercent      Float @default(0.1)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  configs ExerciseConfig[]
+}
+
+/// Um treino executado (ou em execução) numa data.
+model WorkoutSession {
+  id          String        @id @default(cuid())
+  workoutId   String
+  date        DateTime      @default(now())
+  status      SessionStatus @default(IN_PROGRESS)
+  notes       String?
+  completedAt DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  workout   Workout           @relation(fields: [workoutId], references: [id], onDelete: Cascade)
+  exercises ExerciseSession[]
+
+  @@index([date])
+  @@index([workoutId, date])
+}
+
+/// Um exercício dentro de uma sessão, com o veredito da progressão.
+model ExerciseSession {
+  id                String             @id @default(cuid())
+  workoutSessionId  String
+  workoutExerciseId String
+  order             Int
+  /// Carga de trabalho da sessão (menor carga entre as séries válidas).
+  workingLoad       Float?
+  /// Veredito calculado ao fechar o exercício.
+  status            ProgressionStatus?
+  /// Carga sugerida para a próxima sessão, congelada no momento da análise.
+  recommendedLoad   Float?
+  notes             String?
+  completedAt       DateTime?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  workoutSession  WorkoutSession  @relation(fields: [workoutSessionId], references: [id], onDelete: Cascade)
+  workoutExercise WorkoutExercise @relation(fields: [workoutExerciseId], references: [id], onDelete: Cascade)
+  sets            ExerciseSet[]
+
+  @@unique([workoutSessionId, workoutExerciseId])
+  @@index([workoutExerciseId])
+}
+
+/// Série individual. Só WORKING entra no cálculo de progressão.
+model ExerciseSet {
+  id                String   @id @default(cuid())
+  exerciseSessionId String
+  index             Int
+  kind              SetKind  @default(WORKING)
+  load              Float
+  reps              Int
+  /// Repetições em reserva (0, 1, 2, 3+). Armazenado para análise futura.
+  rir               Int?
+  createdAt         DateTime @default(now())
+
+  exerciseSession ExerciseSession @relation(fields: [exerciseSessionId], references: [id], onDelete: Cascade)
+
+  @@unique([exerciseSessionId, kind, index])
+  @@index([exerciseSessionId])
+}
