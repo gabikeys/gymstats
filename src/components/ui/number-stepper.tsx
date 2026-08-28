@@ -72,11 +72,11 @@ export function NumberStepper({
           className={cn(
             "tnum w-full rounded-xl border border-border bg-surface text-center font-semibold text-text focus:border-ring",
             inputSize,
-            unit ? "pr-12" : "",
+            unit ? "pr-14" : "",
           )}
         />
         {unit ? (
-          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted">
+          <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] leading-none text-muted">
             {unit}
           </span>
         ) : null}

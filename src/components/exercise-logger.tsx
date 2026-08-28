@@ -87,6 +87,17 @@ export function ExerciseLogger({
       return;
     }
 
+    // Linha de aquecimento pela metade sumia sem avisar. Agora ela reclama.
+    const warmupsToSave = warmups.filter(
+      (set) => set.load != null || set.reps != null,
+    );
+    if (warmupsToSave.some((set) => set.load == null || set.reps == null)) {
+      setError(
+        "Complete a carga e as repetições do aquecimento, ou remova a linha no ×.",
+      );
+      return;
+    }
+
     startTransition(async () => {
       const response = await saveExerciseSession({
         workoutSessionId: sessionId,
@@ -96,9 +107,10 @@ export function ExerciseLogger({
           reps: set.reps as number,
           rir: set.rir,
         })),
-        warmupSets: warmups
-          .filter((set) => set.load != null && set.reps != null)
-          .map((set) => ({ load: set.load as number, reps: set.reps as number })),
+        warmupSets: warmupsToSave.map((set) => ({
+          load: set.load as number,
+          reps: set.reps as number,
+        })),
       });
 
       if (!response.ok) {
@@ -140,6 +152,18 @@ export function ExerciseLogger({
             </p>
           ) : null}
         </div>
+
+        {warmups.length > 0 ? (
+          <p className="tnum text-xs text-muted">
+            Aquecimento registrado:{" "}
+            {warmups
+              .map(
+                (set) =>
+                  `${formatLoad(set.load, exercise.loadType, { short: true })} × ${set.reps}`,
+              )
+              .join(" · ")}
+          </p>
+        ) : null}
 
         <RestTimerButtons configured={config.restSeconds} />
 
@@ -212,27 +236,54 @@ export function ExerciseLogger({
             <p className="text-xs text-muted">
               Séries de aquecimento não entram no cálculo da progressão.
             </p>
+
+            {warmups.length > 0 ? (
+              <div className="grid grid-cols-[1fr_1fr_2.25rem] gap-2 px-1">
+                <span className="text-[10px] font-medium uppercase tracking-wide text-muted">
+                  Carga ({unit})
+                </span>
+                <span className="text-[10px] font-medium uppercase tracking-wide text-muted">
+                  Repetições
+                </span>
+                <span />
+              </div>
+            ) : null}
+
             {warmups.map((set, index) => (
-              <div key={index} className="flex items-center gap-2">
-                <NumberStepper
-                  label={`Carga do aquecimento ${index + 1}`}
-                  value={set.load}
+              <div
+                key={index}
+                className="grid grid-cols-[1fr_1fr_2.25rem] items-center gap-2"
+              >
+                <input
+                  type="number"
+                  inputMode="decimal"
                   step={step}
-                  unit={unit}
-                  onChange={(value) =>
+                  min={0}
+                  aria-label={`Carga do aquecimento ${index + 1}`}
+                  placeholder="—"
+                  value={set.load ?? ""}
+                  onChange={(event) =>
                     setWarmups((current) =>
                       current.map((item2, i) =>
-                        i === index ? { ...item2, load: value } : item2,
+                        i === index
+                          ? {
+                              ...item2,
+                              load:
+                                event.target.value === ""
+                                  ? null
+                                  : Number(event.target.value),
+                            }
+                          : item2,
                       ),
                     )
                   }
-                  className="flex-1"
+                  className="tnum h-11 w-full rounded-xl border border-border bg-surface px-2 text-center"
                 />
                 <input
                   type="number"
                   inputMode="numeric"
                   aria-label={`Repetições do aquecimento ${index + 1}`}
-                  placeholder="reps"
+                  placeholder="—"
                   value={set.reps ?? ""}
                   onChange={(event) =>
                     setWarmups((current) =>
@@ -249,7 +300,7 @@ export function ExerciseLogger({
                       ),
                     )
                   }
-                  className="tnum h-11 w-20 rounded-xl border border-border bg-surface text-center"
+                  className="tnum h-11 w-full rounded-xl border border-border bg-surface px-2 text-center"
                 />
                 <button
                   type="button"
@@ -259,12 +310,13 @@ export function ExerciseLogger({
                       current.filter((_, i) => i !== index),
                     )
                   }
-                  className="h-11 w-9 rounded-xl text-muted"
+                  className="h-11 w-9 rounded-xl border border-border text-muted"
                 >
                   ×
                 </button>
               </div>
             ))}
+
             <button
               type="button"
               onClick={() =>
